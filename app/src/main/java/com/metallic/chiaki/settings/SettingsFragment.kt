@@ -30,6 +30,8 @@ class DataStore(val preferences: Preferences): PreferenceDataStore()
 		preferences.buttonHapticEnabledKey -> preferences.buttonHapticEnabled
 		preferences.onScreenControlsEnabledKey -> preferences.onScreenControlsEnabled
 		preferences.touchpadOnlyEnabledKey -> preferences.touchpadOnlyEnabled
+		preferences.qualcommLowLatencyKey -> preferences.qualcommLowLatency
+		preferences.latestFrameOnlyKey -> preferences.latestFrameOnly
 		else -> defValue
 	}
 
@@ -45,6 +47,8 @@ class DataStore(val preferences: Preferences): PreferenceDataStore()
 			preferences.buttonHapticEnabledKey -> preferences.buttonHapticEnabled = value
 			preferences.onScreenControlsEnabledKey -> preferences.onScreenControlsEnabled = value
 			preferences.touchpadOnlyEnabledKey -> preferences.touchpadOnlyEnabled = value
+			preferences.qualcommLowLatencyKey -> preferences.qualcommLowLatency = value
+			preferences.latestFrameOnlyKey -> preferences.latestFrameOnly = value
 		}
 	}
 
