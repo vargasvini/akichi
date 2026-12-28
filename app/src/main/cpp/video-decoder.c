@@ -9,12 +9,44 @@
 #include <android/native_window_jni.h>
 
 #include <string.h>
+#include <ctype.h>
+#include <stdlib.h>
 
 #define INPUT_BUFFER_TIMEOUT_MS 10
+#define QUALCOMM_LOW_LATENCY_KEY "vendor.qti-ext-dec-low-latency.enable"
 
 static void *android_chiaki_video_decoder_output_thread_func(void *user);
 
-ChiakiErrorCode android_chiaki_video_decoder_init(AndroidChiakiVideoDecoder *decoder, ChiakiLog *log, int32_t target_width, int32_t target_height, ChiakiCodec codec)
+static bool contains_ignore_case(const char *str, const char *needle)
+{
+	size_t needle_len = strlen(needle);
+	if(needle_len == 0)
+		return true;
+	for(; *str; str++)
+	{
+		size_t i = 0;
+		while(i < needle_len && str[i] &&
+				tolower((unsigned char)str[i]) == tolower((unsigned char)needle[i]))
+			i++;
+		if(i == needle_len)
+			return true;
+	}
+	return false;
+}
+
+static bool is_qualcomm_decoder(AMediaCodec *codec, ChiakiLog *log)
+{
+	char *name = NULL;
+	if(AMediaCodec_getName(codec, &name) != AMEDIA_OK || !name)
+		return false;
+	bool qualcomm = contains_ignore_case(name, "qti") || contains_ignore_case(name, "qcom")
+			|| contains_ignore_case(name, "adreno");
+	CHIAKI_LOGI(log, "Video decoder codec name: %s%s", name, qualcomm ? " (Qualcomm)" : "");
+	free(name);
+	return qualcomm;
+}
+
+ChiakiErrorCode android_chiaki_video_decoder_init(AndroidChiakiVideoDecoder *decoder, ChiakiLog *log, int32_t target_width, int32_t target_height, ChiakiCodec codec, bool qualcomm_low_latency, bool latest_frame_only)
 {
 	decoder->log = log;
 	decoder->codec = NULL;
@@ -22,6 +54,8 @@ ChiakiErrorCode android_chiaki_video_decoder_init(AndroidChiakiVideoDecoder *dec
 	decoder->target_width = target_width;
 	decoder->target_height = target_height;
 	decoder->target_codec = codec;
+	decoder->qualcomm_low_latency = qualcomm_low_latency;
+	decoder->latest_frame_only = latest_frame_only;
 	decoder->shutdown_output = false;
 	return chiaki_mutex_init(&decoder->codec_mutex, false);
 }
@@ -97,6 +131,10 @@ void android_chiaki_video_decoder_set_surface(AndroidChiakiVideoDecoder *decoder
 		goto error_surface;
 	}
 
+	bool use_qualcomm_options = decoder->qualcomm_low_latency && is_qualcomm_decoder(decoder->codec, decoder->log);
+	if(decoder->qualcomm_low_latency && !use_qualcomm_options)
+		CHIAKI_LOGI(decoder->log, "Qualcomm low-latency option enabled, but decoder is not a Qualcomm decoder; using default options");
+
 	AMediaFormat *format = AMediaFormat_new();
 	AMediaFormat_setString(format, AMEDIAFORMAT_KEY_MIME, mime);
 	AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_WIDTH, decoder->target_width);
@@ -109,8 +147,24 @@ void android_chiaki_video_decoder_set_surface(AndroidChiakiVideoDecoder *decoder
 #if __ANDROID_API__ >= 30
 	AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_LOW_LATENCY, 1);
 #endif
+	if(use_qualcomm_options)
+		AMediaFormat_setInt32(format, QUALCOMM_LOW_LATENCY_KEY, 1);
 
 	media_status_t r = AMediaCodec_configure(decoder->codec, format, decoder->window, NULL, 0);
+	if(r != AMEDIA_OK && use_qualcomm_options)
+	{
+		CHIAKI_LOGE(decoder->log, "AMediaCodec_configure() failed with Qualcomm low-latency option (%d); retrying with default options", (int)r);
+		AMediaFormat_delete(format);
+		format = AMediaFormat_new();
+		AMediaFormat_setString(format, AMEDIAFORMAT_KEY_MIME, mime);
+		AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_WIDTH, decoder->target_width);
+		AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_HEIGHT, decoder->target_height);
+		AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_PRIORITY, 0);
+#if __ANDROID_API__ >= 30
+		AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_LOW_LATENCY, 1);
+#endif
+		r = AMediaCodec_configure(decoder->codec, format, decoder->window, NULL, 0);
+	}
 	if(r != AMEDIA_OK)
 	{
 		CHIAKI_LOGE(decoder->log, "AMediaCodec_configure() failed: %d", (int)r);
@@ -203,6 +257,21 @@ static void *android_chiaki_video_decoder_output_thread_func(void *user)
 		ssize_t status = AMediaCodec_dequeueOutputBuffer(decoder->codec, &info, -1);
 		if(status >= 0)
 		{
+			// Latest-frame-only pacing: if newer decoded frames are already queued, drop this
+			// one instead of rendering it and present only the newest available frame.
+			if(decoder->latest_frame_only && !(info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM))
+			{
+				AMediaCodecBufferInfo next_info;
+				ssize_t next;
+				while((next = AMediaCodec_dequeueOutputBuffer(decoder->codec, &next_info, 0)) >= 0)
+				{
+					AMediaCodec_releaseOutputBuffer(decoder->codec, (size_t)status, false);
+					status = next;
+					info = next_info;
+					if(info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM)
+						break;
+				}
+			}
 			AMediaCodec_releaseOutputBuffer(decoder->codec, (size_t)status, info.size != 0);
 			if(info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM)
 			{

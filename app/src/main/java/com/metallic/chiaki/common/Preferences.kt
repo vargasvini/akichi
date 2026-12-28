@@ -139,6 +139,16 @@ class Preferences(context: Context)
 	private val bitrateAutoSubject by lazy { BehaviorSubject.createDefault(bitrateAuto) }
 	val bitrateAutoObservable: Observable<Int> get() = bitrateAutoSubject
 
+	val qualcommLowLatencyKey get() = resources.getString(R.string.preferences_qualcomm_low_latency_key)
+	var qualcommLowLatency
+		get() = sharedPreferences.getBoolean(qualcommLowLatencyKey, false)
+		set(value) { sharedPreferences.edit().putBoolean(qualcommLowLatencyKey, value).apply() }
+
+	val latestFrameOnlyKey get() = resources.getString(R.string.preferences_latest_frame_only_key)
+	var latestFrameOnly
+		get() = sharedPreferences.getBoolean(latestFrameOnlyKey, false)
+		set(value) { sharedPreferences.edit().putBoolean(latestFrameOnlyKey, value).apply() }
+
 	val codecKey get() = resources.getString(R.string.preferences_codec_key)
 	var codec
 		get() = sharedPreferences.getString(codecKey, codecDefault.value)?.let { value ->

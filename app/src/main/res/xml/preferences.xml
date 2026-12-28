@@ -102,6 +102,18 @@
             app:title="@string/preferences_codec_title"
             app:summary="%s"
             app:icon="@drawable/ic_codec"/>
+
+        <SwitchPreference
+            app:key="@string/preferences_qualcomm_low_latency_key"
+            app:title="@string/preferences_qualcomm_low_latency_title"
+            app:summary="@string/preferences_qualcomm_low_latency_summary"
+            app:icon="@drawable/ic_fps"/>
+
+        <SwitchPreference
+            app:key="@string/preferences_latest_frame_only_key"
+            app:title="@string/preferences_latest_frame_only_title"
+            app:summary="@string/preferences_latest_frame_only_summary"
+            app:icon="@drawable/ic_fps"/>
     </PreferenceCategory>
 
     <PreferenceCategory
